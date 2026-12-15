@@ -55,7 +55,17 @@ function isRecentEvent(data, fallbackMs = 15000) {
   return Date.now() - startedAt >= fallbackMs;
 }
 
-// 1. Входящий личный звонок: calls/direct_{targetId}/offer
+function buildCallDataPayload(offer, fallbackCallerId = "") {
+  return {
+    type: "incoming_call",
+    callerId: String((offer && offer.callerId) || fallbackCallerId || ""),
+    callerName: String((offer && (offer.callerName || offer.callerId)) || fallbackCallerId || "Входящий звонок"),
+    withVideo: String(Boolean(offer && offer.withVideo)),
+    replyCallKey: String((offer && offer.replyCallKey) || ""),
+    timestamp: String(Date.now())
+  };
+}
+
 function listenDirectCalls() {
   db.ref("calls").on("child_added", async (callSnap) => {
     const key = callSnap.key || "";
@@ -107,32 +117,18 @@ async function sendDirectCallPush(targetId, offer) {
   try {
     const res = await messaging.send({
       token: fcmToken,
-      notification: {
-        title: offer.withVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок",
-        body: `Звонит ${offer.callerName || offer.callerId}`
-      },
-      data: {
-        type: "incoming_call",
-        callerId: String(offer.callerId || ""),
-        callerName: String(offer.callerName || ""),
-        withVideo: String(!!offer.withVideo),
-        replyCallKey: String(offer.replyCallKey || "")
-      },
+      data: buildCallDataPayload(offer, offer.callerId),
       android: {
         priority: "high",
-        notification: {
-          channelId: "calls_channel",
-          priority: "high"
-        }
+        ttl: 30000
       }
     });
-    console.log(`[DIRECT CALL] Пуш отправлен на ${targetId}:`, res);
+    console.log(`[DIRECT CALL] Wake-пуш отправлен на ${targetId}:`, res);
   } catch (err) {
     console.error(`[DIRECT CALL] Ошибка отправки пуша на ${targetId}:`, err);
   }
 }
 
-// 2. Новое личное сообщение: dms/{pairKey}/messages/{msgId}
 const processedMessages = new Set();
 
 function listenDmMessages() {
@@ -189,7 +185,6 @@ function listenDmMessages() {
   });
 }
 
-// 3. Звонок в комнате: calls/room_{roomId}/offer
 const processedRoomOffers = new Set();
 
 async function handleRoomOffer(roomKey, offer) {
@@ -221,26 +216,13 @@ async function handleRoomOffer(roomKey, offer) {
   try {
     const res = await messaging.sendEachForMulticast({
       tokens,
-      notification: {
-        title: offer.withVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок",
-        body: `Звонит ${offer.callerName || callerId}`
-      },
-      data: {
-        type: "incoming_call",
-        callerId,
-        callerName: String(offer.callerName || ""),
-        withVideo: String(!!offer.withVideo),
-        replyCallKey: String(offer.replyCallKey || "")
-      },
+      data: buildCallDataPayload(offer, callerId),
       android: {
         priority: "high",
-        notification: {
-          channelId: "calls_channel",
-          priority: "high"
-        }
+        ttl: 30000
       }
     });
-    console.log(`[ROOM CALL] Отправлено ${res.successCount} пушей, ошибок: ${res.failureCount}`);
+    console.log(`[ROOM CALL] Отправлено ${res.successCount} wake-пушей, ошибок: ${res.failureCount}`);
   } catch (err) {
     console.error(`[ROOM CALL] Ошибка отправки пушей для ${roomKey}:`, err);
   }
