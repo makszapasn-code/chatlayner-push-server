@@ -1,6 +1,6 @@
 const express = require("express");
 const admin = require("firebase-admin");
-const { credential: adminCredential } = require("firebase-admin/app");
+const firebaseApp = require("firebase-admin/app");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -17,13 +17,19 @@ const databaseURL =
     ? `https://${serviceAccount.project_id}-default-rtdb.firebaseio.com`
     : undefined);
 
-const credentialProvider =
-  admin.credential && typeof admin.credential.cert === "function"
-    ? admin.credential
-    : adminCredential;
+const certFn =
+  (admin.credential && typeof admin.credential.cert === "function" && admin.credential.cert) ||
+  (firebaseApp.credential && typeof firebaseApp.credential.cert === "function" && firebaseApp.credential.cert) ||
+  (typeof firebaseApp.cert === "function" && firebaseApp.cert);
+
+if (!certFn) {
+  console.error("firebase-admin keys:", Object.keys(admin));
+  console.error("firebase-admin/app keys:", Object.keys(firebaseApp));
+  throw new Error("Не удалось найти функцию cert в firebase-admin");
+}
 
 admin.initializeApp({
-  credential: credentialProvider.cert(serviceAccount),
+  credential: certFn(serviceAccount),
   ...(databaseURL ? { databaseURL } : {})
 });
 
