@@ -86,9 +86,8 @@ const processedDirectOffers = new Set();
 
 async function sendDirectCallPush(targetId, offer) {
   if (!offer || !targetId) return;
-  if (!isRecentEvent(offer)) return;
 
-  const dedupKey = `direct_${targetId}_${offer.callerId || ""}_${offer.replyCallKey || ""}_${offer.timestamp || ""}`;
+  const dedupKey = `direct_${targetId}_${offer.callerId || ""}_${offer.replyCallKey || ""}_${offer.sdp ? offer.sdp.length : ""}_${offer.withVideo}`;
   if (processedDirectOffers.has(dedupKey)) return;
   processedDirectOffers.add(dedupKey);
   if (processedDirectOffers.size > 500) {
@@ -96,31 +95,41 @@ async function sendDirectCallPush(targetId, offer) {
     processedDirectOffers.delete(first);
   }
 
+  console.log(`[DIRECT CALL] Получен offer для ${targetId} от ${offer.callerId || "unknown"}`);
+
   const tokenSnap = await db.ref(`users/${targetId}/fcmToken`).get();
   const fcmToken = tokenSnap.val();
-  if (!fcmToken) return;
+  if (!fcmToken) {
+    console.log(`[DIRECT CALL] У пользователя ${targetId} нет fcmToken`);
+    return;
+  }
 
-  await messaging.send({
-    token: fcmToken,
-    notification: {
-      title: offer.withVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок",
-      body: `Звонит ${offer.callerName || offer.callerId}`
-    },
-    data: {
-      type: "incoming_call",
-      callerId: String(offer.callerId || ""),
-      callerName: String(offer.callerName || ""),
-      withVideo: String(!!offer.withVideo),
-      replyCallKey: String(offer.replyCallKey || "")
-    },
-    android: {
-      priority: "high",
+  try {
+    const res = await messaging.send({
+      token: fcmToken,
       notification: {
-        channelId: "calls_channel",
-        priority: "high"
+        title: offer.withVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок",
+        body: `Звонит ${offer.callerName || offer.callerId}`
+      },
+      data: {
+        type: "incoming_call",
+        callerId: String(offer.callerId || ""),
+        callerName: String(offer.callerName || ""),
+        withVideo: String(!!offer.withVideo),
+        replyCallKey: String(offer.replyCallKey || "")
+      },
+      android: {
+        priority: "high",
+        notification: {
+          channelId: "calls_channel",
+          priority: "high"
+        }
       }
-    }
-  });
+    });
+    console.log(`[DIRECT CALL] Пуш отправлен на ${targetId}:`, res);
+  } catch (err) {
+    console.error(`[DIRECT CALL] Ошибка отправки пуша на ${targetId}:`, err);
+  }
 }
 
 // 2. Новое личное сообщение: dms/{pairKey}/messages/{msgId}
@@ -151,23 +160,31 @@ function listenDmMessages() {
 
       const tokenSnap = await db.ref(`users/${recipientId}/fcmToken`).get();
       const fcmToken = tokenSnap.val();
-      if (!fcmToken) return;
+      if (!fcmToken) {
+        console.log(`[DM] У пользователя ${recipientId} нет fcmToken`);
+        return;
+      }
 
-      await messaging.send({
-        token: fcmToken,
-        notification: {
-          title: msg.author || msg.senderId,
-          body: msg.text || msg.fileName || "Новое сообщение"
-        },
-        data: {
-          type: "chat_message",
-          senderId: String(msg.senderId),
-          chatId: `dm_${pairKey}`
-        },
-        android: {
-          priority: "high"
-        }
-      });
+      try {
+        const res = await messaging.send({
+          token: fcmToken,
+          notification: {
+            title: msg.author || msg.senderId,
+            body: msg.text || msg.fileName || "Новое сообщение"
+          },
+          data: {
+            type: "chat_message",
+            senderId: String(msg.senderId),
+            chatId: `dm_${pairKey}`
+          },
+          android: {
+            priority: "high"
+          }
+        });
+        console.log(`[DM] Пуш отправлен на ${recipientId}:`, res);
+      } catch (err) {
+        console.error(`[DM] Ошибка отправки пуша на ${recipientId}:`, err);
+      }
     });
   });
 }
@@ -177,15 +194,16 @@ const processedRoomOffers = new Set();
 
 async function handleRoomOffer(roomKey, offer) {
   if (!offer || !offer.callerId) return;
-  if (!isRecentEvent(offer)) return;
 
-  const dedupKey = `${roomKey}_${offer.callerId}_${offer.replyCallKey || ""}_${offer.timestamp || ""}`;
+  const dedupKey = `${roomKey}_${offer.callerId}_${offer.replyCallKey || ""}_${offer.sdp ? offer.sdp.length : ""}_${offer.withVideo}`;
   if (processedRoomOffers.has(dedupKey)) return;
   processedRoomOffers.add(dedupKey);
   if (processedRoomOffers.size > 500) {
     const first = processedRoomOffers.values().next().value;
     processedRoomOffers.delete(first);
   }
+
+  console.log(`[ROOM CALL] Получен offer в ${roomKey} от ${offer.callerId}`);
 
   const callerId = String(offer.callerId);
   const usersSnap = await db.ref("users").get();
@@ -195,29 +213,37 @@ async function handleRoomOffer(roomKey, offer) {
     .filter(([uid, u]) => uid && uid !== callerId && u && typeof u.fcmToken === "string" && u.fcmToken.trim())
     .map(([, u]) => u.fcmToken.trim());
 
-  if (!tokens.length) return;
+  if (!tokens.length) {
+    console.log(`[ROOM CALL] Нет токенов получателей для ${roomKey}`);
+    return;
+  }
 
-  await messaging.sendEachForMulticast({
-    tokens,
-    notification: {
-      title: offer.withVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок",
-      body: `Звонит ${offer.callerName || callerId}`
-    },
-    data: {
-      type: "incoming_call",
-      callerId,
-      callerName: String(offer.callerName || ""),
-      withVideo: String(!!offer.withVideo),
-      replyCallKey: String(offer.replyCallKey || "")
-    },
-    android: {
-      priority: "high",
+  try {
+    const res = await messaging.sendEachForMulticast({
+      tokens,
       notification: {
-        channelId: "calls_channel",
-        priority: "high"
+        title: offer.withVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок",
+        body: `Звонит ${offer.callerName || callerId}`
+      },
+      data: {
+        type: "incoming_call",
+        callerId,
+        callerName: String(offer.callerName || ""),
+        withVideo: String(!!offer.withVideo),
+        replyCallKey: String(offer.replyCallKey || "")
+      },
+      android: {
+        priority: "high",
+        notification: {
+          channelId: "calls_channel",
+          priority: "high"
+        }
       }
-    }
-  });
+    });
+    console.log(`[ROOM CALL] Отправлено ${res.successCount} пушей, ошибок: ${res.failureCount}`);
+  } catch (err) {
+    console.error(`[ROOM CALL] Ошибка отправки пушей для ${roomKey}:`, err);
+  }
 }
 
 function listenRoomCalls() {
