@@ -1,6 +1,8 @@
 const express = require("express");
 const admin = require("firebase-admin");
 const firebaseApp = require("firebase-admin/app");
+const { getDatabase } = require("firebase-admin/database");
+const { getMessaging } = require("firebase-admin/messaging");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -28,12 +30,21 @@ if (!certFn) {
   throw new Error("Не удалось найти функцию cert в firebase-admin");
 }
 
-admin.initializeApp({
+const firebaseAppInstance = admin.initializeApp({
   credential: certFn(serviceAccount),
   ...(databaseURL ? { databaseURL } : {})
 });
 
-const db = admin.database();
+const db =
+  typeof getDatabase === "function"
+    ? getDatabase(firebaseAppInstance)
+    : admin.database();
+
+const messaging =
+  typeof getMessaging === "function"
+    ? getMessaging(firebaseAppInstance)
+    : admin.messaging();
+
 const startedAt = Date.now();
 
 function isRecentEvent(data, fallbackMs = 15000) {
@@ -89,7 +100,7 @@ async function sendDirectCallPush(targetId, offer) {
   const fcmToken = tokenSnap.val();
   if (!fcmToken) return;
 
-  await admin.messaging().send({
+  await messaging.send({
     token: fcmToken,
     notification: {
       title: offer.withVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок",
@@ -142,7 +153,7 @@ function listenDmMessages() {
       const fcmToken = tokenSnap.val();
       if (!fcmToken) return;
 
-      await admin.messaging().send({
+      await messaging.send({
         token: fcmToken,
         notification: {
           title: msg.author || msg.senderId,
@@ -186,7 +197,7 @@ async function handleRoomOffer(roomKey, offer) {
 
   if (!tokens.length) return;
 
-  await admin.messaging().sendEachForMulticast({
+  await messaging.sendEachForMulticast({
     tokens,
     notification: {
       title: offer.withVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок",
