@@ -1,5 +1,6 @@
 const express = require("express");
 const admin = require("firebase-admin");
+const { credential: adminCredential } = require("firebase-admin/app");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -16,8 +17,13 @@ const databaseURL =
     ? `https://${serviceAccount.project_id}-default-rtdb.firebaseio.com`
     : undefined);
 
+const credentialProvider =
+  admin.credential && typeof admin.credential.cert === "function"
+    ? admin.credential
+    : adminCredential;
+
 admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount),
+  credential: credentialProvider.cert(serviceAccount),
   ...(databaseURL ? { databaseURL } : {})
 });
 
